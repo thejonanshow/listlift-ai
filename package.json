@@ -1,0 +1,32 @@
+{
+  "name": "listlift-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-powered reseller platform with multi-provider rotation",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "./express-setup.sh",
+    "dev:all": "concurrently \"npm run dev -w services/*\" \"npm run dev -w frontend\"",
+    "dev:backend": "concurrently \"npm run dev -w services/*\"",
+    "dev:frontend": "npm run dev -w frontend",
+    "build:all": "npm run build -w packages/* && npm run build -w services/* && npm run build -w frontend",
+    "test:all": "npm run test -w services/*",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "docker:logs": "docker-compose logs -f",
+    "migrate": "cd services/database && npm run migrate",
+    "seed": "cd services/database && npm run seed"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
