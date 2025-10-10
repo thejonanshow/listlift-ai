@@ -17,6 +17,8 @@ import {
   errorHandler,
   AppError 
 } from './validation.js';
+import { requireAuth, optionalAuth } from './middleware/auth.js';
+import { uploadLimiter, apiLimiter } from './middleware/rateLimiter.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -30,6 +32,9 @@ const io = new Server(server, {
 // Middleware
 app.use(cors());
 app.use(express.json());
+
+// Apply general rate limiting to all API routes (except health check)
+app.use(apiLimiter);
 
 // File upload configuration
 const upload = multer({
@@ -66,10 +71,14 @@ app.get('/', (req, res) => {
 });
 
 // Upload endpoint
-app.post('/upload', upload.single('image'), async (req, res) => {
+app.post('/upload', 
+  uploadLimiter,
+  optionalAuth,
+  upload.single('image'), 
+  async (req, res, next) => {
   try {
     if (!req.file) {
-      return res.status(400).json({ error: 'No image file provided' });
+      throw new AppError(400, 'No image file provided');
     }
 
     console.log('📤 Uploading image...');
@@ -96,34 +105,34 @@ app.post('/upload', upload.single('image'), async (req, res) => {
       success: true,
       product
     });
-  } catch (error: any) {
-    console.error('Upload error:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    next(error);
   }
-});
+}
+);
 
 // Get all products
-app.get('/products', async (req, res) => {
+app.get('/products', async (req, res, next) => {
   try {
     const products = await db.getProducts();
     res.json({ success: true, products });
-  } catch (error: any) {
-    console.error('Get products error:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    next(error);
   }
 });
 
 // Get single product
-app.get('/products/:id', async (req, res) => {
+app.get('/products/:id', 
+  validateParams(z.object({ id: productIdSchema })),
+  async (req: any, res, next) => {
   try {
-    const product = await db.getProduct(req.params.id);
+    const product = await db.getProduct(req.validatedParams.id);
     if (!product) {
-      return res.status(404).json({ error: 'Product not found' });
+      throw new AppError(404, 'Product not found');
     }
     res.json({ success: true, product });
-  } catch (error: any) {
-    console.error('Get product error:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    next(error);
   }
 });
 
@@ -146,14 +155,15 @@ app.patch('/products/:id',
 );
 
 // Delete product
-app.delete('/products/:id', async (req, res) => {
+app.delete('/products/:id', 
+  validateParams(z.object({ id: productIdSchema })),
+  async (req: any, res, next) => {
   try {
-    await db.deleteProduct(req.params.id);
-    io.emit('product:deleted', { id: req.params.id });
+    await db.deleteProduct(req.validatedParams.id);
+    io.emit('product:deleted', { id: req.validatedParams.id });
     res.json({ success: true });
-  } catch (error: any) {
-    console.error('Delete product error:', error);
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    next(error);
   }
 });
 
