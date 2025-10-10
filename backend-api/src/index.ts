@@ -3,6 +3,7 @@ import cors from 'cors';
 import multer from 'multer';
 import { Server } from 'socket.io';
 import http from 'http';
+import { z } from 'zod';
 import { config } from './config.js';
 import { db } from './database.js';
 import { uploadToCloudinary } from './services/storage.js';
@@ -222,6 +223,9 @@ io.on('connection', (socket) => {
     socket.emit('pong');
   });
 });
+
+// Global error handler (must be last)
+app.use(errorHandler);
 
 // Start server
 const PORT = config.port;
