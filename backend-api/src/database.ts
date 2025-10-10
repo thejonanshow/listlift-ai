@@ -24,8 +24,19 @@ const pool = config.database.connectionString
     });
 
 pool.on('error', (err) => {
-  console.error('Unexpected database error:', err);
+  console.error('Unexpected database pool error:', err);
 });
+
+// Monitor connections in development
+if (process.env.NODE_ENV === 'development') {
+  pool.on('connect', () => {
+    console.log('📊 New database connection established');
+  });
+  
+  pool.on('remove', () => {
+    console.log('📊 Database connection removed from pool');
+  });
+}
 
 interface Product {
   id: string;
@@ -54,12 +65,38 @@ export const db = {
       const start = Date.now();
       const res = await pool.query(text, params);
       const duration = Date.now() - start;
-      console.log('Executed query', { text: text.substring(0, 80) + '...', duration, rows: res.rowCount });
+      if (process.env.NODE_ENV === 'development') {
+        console.log('Executed query', { text: text.substring(0, 80) + '...', duration, rows: res.rowCount });
+      }
       return res;
     } catch (error) {
       console.error('Database query error:', error);
       throw error;
     }
+  },
+
+  async healthCheck(): Promise<boolean> {
+    try {
+      await pool.query('SELECT 1');
+      return true;
+    } catch (error) {
+      console.error('Database health check failed:', error);
+      return false;
+    }
+  },
+
+  async close(): Promise<void> {
+    console.log('Closing database connection pool...');
+    await pool.end();
+    console.log('✅ Database pool closed');
+  },
+
+  getPoolStats() {
+    return {
+      total: pool.totalCount,
+      idle: pool.idleCount,
+      waiting: pool.waitingCount
+    };
   },
 
   async createProduct(data: Partial<Product>): Promise<Product> {
@@ -149,6 +186,8 @@ export const db = {
 
         CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
         CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
+        CREATE INDEX IF NOT EXISTS idx_products_created_at ON products(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_products_updated_at ON products(updated_at DESC);
       `);
       console.log('✅ Database schema initialized');
     } catch (error) {

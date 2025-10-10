@@ -50,16 +50,27 @@ const upload = multer({
 });
 
 // Health check
-app.get('/health', (req, res) => {
-  res.json({ 
-    status: 'ok', 
+app.get('/health', async (req, res) => {
+  const dbHealthy = await db.healthCheck();
+  const poolStats = db.getPoolStats();
+  
+  const health = {
+    status: dbHealthy ? 'ok' : 'degraded',
     timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
     services: {
-      database: 'connected',
+      database: dbHealthy ? 'healthy' : 'unhealthy',
       storage: config.cloudinary.cloudName ? 'configured' : 'not configured',
       ai: config.anthropic.apiKey ? 'configured' : 'fallback mode'
-    }
-  });
+    },
+    database: {
+      healthy: dbHealthy,
+      pool: poolStats
+    },
+    memory: process.memoryUsage()
+  };
+  
+  res.status(dbHealthy ? 200 : 503).json(health);
 });
 
 // Mount usage dashboard router
@@ -260,20 +271,51 @@ server.listen(PORT, () => {
 });
 
 // Graceful shutdown
-process.on('SIGTERM', () => {
+process.on('SIGTERM', async () => {
   console.log('SIGTERM received, closing server gracefully...');
-  server.close(() => {
-    console.log('✅ Server closed');
+  
+  // Close HTTP server first (stop accepting new connections)
+  server.close(async () => {
+    console.log('✅ HTTP server closed');
+    
+    // Close database connections
+    try {
+      await db.close();
+    } catch (error) {
+      console.error('Error closing database:', error);
+    }
+    
+    console.log('✅ Graceful shutdown complete');
     process.exit(0);
   });
+  
+  // Force shutdown after 10 seconds
+  setTimeout(() => {
+    console.error('⚠️  Forced shutdown after timeout');
+    process.exit(1);
+  }, 10000);
 });
 
-process.on('SIGINT', () => {
+process.on('SIGINT', async () => {
   console.log('\nSIGINT received, closing server gracefully...');
-  server.close(() => {
-    console.log('✅ Server closed');
+  
+  server.close(async () => {
+    console.log('✅ HTTP server closed');
+    
+    try {
+      await db.close();
+    } catch (error) {
+      console.error('Error closing database:', error);
+    }
+    
+    console.log('✅ Graceful shutdown complete');
     process.exit(0);
   });
+  
+  setTimeout(() => {
+    console.error('⚠️  Forced shutdown after timeout');
+    process.exit(1);
+  }, 10000);
 });
 
 // Handle uncaught errors
