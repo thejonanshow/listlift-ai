@@ -1,0 +1,152 @@
+version: '3.8'
+
+services:
+  # Upload Service (Agent 2) - Production
+  upload-service:
+    build:
+      context: ./agent-2-output-test/services/upload
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # Vision Service (Agent 3) - Production
+  vision-service:
+    build:
+      context: ./agent-3-output/services/vision
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  # LLM Service (Agent 4) - Production
+  llm-service:
+    build:
+      context: ./agent-4-output/services/gpt
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  # Orchestrator Service (Agent 5) - Production
+  orchestrator-service:
+    build:
+      context: ./agent-5-output/services/orchestrator
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  # Listing Service (Agent 6) - Production
+  listing-service:
+    build:
+      context: ./agent-6-output/services/listing
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3006/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # PWA Frontend (Agent 7) - Production
+  frontend:
+    build:
+      context: ./agent-7-output
+      dockerfile: Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - upload-service
+      - vision-service
+      - llm-service
+      - orchestrator-service
+      - listing-service
+      - frontend
+    restart: unless-stopped

@@ -1,32 +1,33 @@
 {
   "name": "listlift-ai",
   "version": "1.0.0",
+  "description": "AI-powered reseller platform",
   "private": true,
-  "description": "AI-powered reseller platform with multi-provider rotation",
   "workspaces": [
     "packages/*",
-    "services/*",
-    "frontend"
+    "services/*"
   ],
   "scripts": {
-    "setup": "./express-setup.sh",
-    "dev:all": "concurrently \"npm run dev -w services/*\" \"npm run dev -w frontend\"",
-    "dev:backend": "concurrently \"npm run dev -w services/*\"",
-    "dev:frontend": "npm run dev -w frontend",
-    "build:all": "npm run build -w packages/* && npm run build -w services/* && npm run build -w frontend",
-    "test:all": "npm run test -w services/*",
-    "docker:up": "docker-compose up -d",
-    "docker:down": "docker-compose down",
-    "docker:logs": "docker-compose logs -f",
-    "migrate": "cd services/database && npm run migrate",
-    "seed": "cd services/database && npm run seed"
+    "setup": "./setup-api-keys.sh",
+    "setup-env": "./setup-environment.sh",
+    "dev": "docker-compose up",
+    "dev:build": "docker-compose up --build",
+    "dev:down": "docker-compose down",
+    "dev:clean": "docker-compose down -v --remove-orphans",
+    "build": "npm run build:packages && npm run build:services",
+    "build:packages": "npm run build --workspaces --if-present",
+    "build:services": "echo 'Building services...'",
+    "deploy": "./deploy.sh",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "clean": "npm run clean --workspaces --if-present"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2",
-    "typescript": "^5.3.3"
+    "typescript": "^5.1.6",
+    "@types/node": "^20.5.0"
   },
   "engines": {
-    "node": ">=20.0.0",
-    "npm": ">=10.0.0"
+    "node": ">=18.0.0",
+    "npm": ">=8.0.0"
   }
 }

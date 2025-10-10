@@ -1,0 +1,11 @@
+# Claude Preferences for this Project
+
+## Terminal Preference
+- **ALWAYS use Ghostty** instead of Terminal app
+- Ghostty opens tabs for long-running processes
+- Close tabs that don't need to stay open (servers/scripts excepted)
+
+## Workflow
+- Break work into smaller pieces
+- Commit frequently with clear messages
+- Test incrementally

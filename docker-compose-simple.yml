@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  # Database
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: listlift_ai
+      POSTGRES_USER: listlift
+      POSTGRES_PASSWORD: listlift123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./agent-1-output/services/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./agent-1-output/services/database/migrations/001_initial.sql:/docker-entrypoint-initdb.d/02-migrations.sql
+      - ./agent-1-output/services/database/seed.sql:/docker-entrypoint-initdb.d/03-seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U listlift -d listlift_ai"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Upload Service (Agent 2)
+  upload-service:
+    build:
+      context: ./agent-2-output-test/services/upload
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=development
+      - DB_USER=listlift
+      - DB_HOST=postgres
+      - DB_NAME=listlift_ai
+      - DB_PASSWORD=listlift123
+      - DB_PORT=5432
+      - PORT=3001
+      - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
+      - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
+      - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}
+      - IMAGEKIT_PUBLIC_KEY=${IMAGEKIT_PUBLIC_KEY}
+      - IMAGEKIT_PRIVATE_KEY=${IMAGEKIT_PRIVATE_KEY}
+      - IMAGEKIT_URL_ENDPOINT=${IMAGEKIT_URL_ENDPOINT}
+      - AZURE_VISION_KEY=${AZURE_VISION_KEY}
+      - AZURE_VISION_ENDPOINT=${AZURE_VISION_ENDPOINT}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./agent-2-output-test/services/upload:/app
+      - /app/node_modules
+    command: npm run dev
+
+  # PWA Frontend - Built locally
+  frontend:
+    build:
+      context: ./app-frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:3001
+      - NEXT_PUBLIC_ORCHESTRATOR_URL=http://localhost:3005
+      - NEXT_PUBLIC_VISION_URL=http://localhost:3003
+      - NEXT_PUBLIC_LLM_URL=http://localhost:3004
+      - NEXT_PUBLIC_LISTING_URL=http://localhost:3006
+    depends_on:
+      - upload-service
+    volumes:
+      - ./app-frontend:/app
+      - /app/node_modules
+      - /app/.next
+    command: npm run dev
+
+volumes:
+  postgres_data:

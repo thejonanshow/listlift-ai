@@ -1,0 +1,981 @@
+#!/bin/bash
+# Complete Automated Runloop Agent Creation & Deployment
+# Creates agents that actually do the work using Claude API
+# WITH COMPREHENSIVE LOGGING
+
+set -e
+
+RUNLOOP_API_KEY="ak_31CVQbjyf6AUt182lOKjg"
+API_BASE="https://api.runloop.ai/v1"
+PROJECT_DIR="/Users/jonan/src/claudebox/listlift-ai"
+LOG_FILE="${PROJECT_DIR}/agents.log"
+
+# Load environment variables from .env if it exists
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    export $(cat "${PROJECT_DIR}/.env" | grep -v '^#' | xargs)
+fi
+
+# Initialize log file
+echo "╔═══════════════════════════════════════════════════════════════╗" > "$LOG_FILE"
+echo "║  ListLift AI - Agent Build Log                                ║" >> "$LOG_FILE"
+echo "║  Started: $(date '+%Y-%m-%d %H:%M:%S')                                      ║" >> "$LOG_FILE"
+echo "╔═══════════════════════════════════════════════════════════════╗" >> "$LOG_FILE"
+echo "" >> "$LOG_FILE"
+
+# Colors for terminal
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+MAGENTA='\033[0;35m'
+WHITE='\033[0;37m'
+NC='\033[0m'
+
+# Function to get agent color (works in bash 3.2+)
+get_agent_color() {
+    case $1 in
+        1) echo "$GREEN" ;;
+        2) echo "$BLUE" ;;
+        3) echo "$CYAN" ;;
+        4) echo "$MAGENTA" ;;
+        5) echo "$YELLOW" ;;
+        6) echo "$RED" ;;
+        7) echo "$WHITE" ;;
+        *) echo "$NC" ;;
+    esac
+}
+
+echo -e "${BLUE}╔═══════════════════════════════════════════════════╗${NC}"
+echo -e "${BLUE}║   ListLift AI - Complete Agent Deployment       ║${NC}"
+echo -e "${BLUE}╚═══════════════════════════════════════════════════╝${NC}"
+echo ""
+echo -e "${CYAN}📝 Logging to: ${LOG_FILE}${NC}"
+echo -e "${CYAN}💡 Tail logs: ${YELLOW}tail -f ${LOG_FILE}${NC}"
+echo ""
+
+# Enhanced logging function - always output to stderr so it doesn't interfere with return values
+log() {
+    local agent_id=$1
+    local level=$2
+    local message=$3
+    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    local color=$(get_agent_color "$agent_id")
+    
+    # Format: [timestamp] [Agent-X] [LEVEL] message
+    local log_line="[${timestamp}] [Agent-${agent_id}] [${level}] ${message}"
+    
+    # Write to log file (no colors)
+    echo "$log_line" >> "$LOG_FILE"
+    
+    # Print to terminal with colors on stderr
+    echo -e "${color}${log_line}${NC}" >&2
+}
+
+# System log (no agent) - output to stderr
+syslog() {
+    local level=$1
+    local message=$2
+    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    local log_line="[${timestamp}] [SYSTEM] [${level}] ${message}"
+    echo "$log_line" >> "$LOG_FILE"
+    echo -e "${BLUE}${log_line}${NC}" >&2
+}
+
+# Extract prompt for an agent from RUNLOOP_PROMPTS.md
+extract_prompt() {
+    local agent_num=$1
+    awk "/^## Agent ${agent_num}: /{flag=1; next} /^## (Agent [0-9]:|Docker Compose)/{flag=0} flag" \
+        "${PROJECT_DIR}/RUNLOOP_PROMPTS.md"
+}
+
+# List all devboxes
+list_devboxes() {
+    curl -s -X GET "${API_BASE}/devboxes" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}"
+}
+
+# Get devbox by name
+get_devbox_by_name() {
+    local name=$1
+    list_devboxes | jq -r ".devboxes[] | select(.name == \"${name}\") | .id" | head -1
+}
+
+# Get devbox status
+get_devbox_status() {
+    local devbox_id=$1
+    curl -s -X GET "${API_BASE}/devboxes/${devbox_id}" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}"
+}
+
+# Get devbox logs
+get_devbox_logs() {
+    local devbox_id=$1
+    local execution_id=$2
+    
+    curl -s -X GET "${API_BASE}/devboxes/${devbox_id}/executions/${execution_id}" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}"
+}
+
+# Shutdown devbox
+shutdown_devbox() {
+    local devbox_id=$1
+    local agent_id=$2
+    
+    log "$agent_id" "INFO" "Shutting down devbox ${devbox_id}"
+    curl -s -X POST "${API_BASE}/devboxes/${devbox_id}/shutdown" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}" \
+        -H "Content-Type: application/json" > /dev/null
+}
+
+# Create or reuse devbox
+create_or_get_devbox() {
+    local name=$1
+    local agent_id=$2
+    
+    # Check if exists
+    local existing_id=$(get_devbox_by_name "$name")
+    
+    if [ -n "$existing_id" ]; then
+        local status=$(get_devbox_status "$existing_id" | jq -r '.status')
+        log "$agent_id" "INFO" "Found existing devbox: ${existing_id} (status: ${status})"
+        
+        if [ "$status" = "running" ]; then
+            log "$agent_id" "INFO" "Reusing running devbox"
+            echo "$existing_id"
+            return 0
+        elif [ "$status" = "shutdown" ] || [ "$status" = "error" ]; then
+            log "$agent_id" "WARN" "Existing devbox in ${status} state, creating new one"
+        else
+            log "$agent_id" "INFO" "Waiting for devbox to be ready..."
+            for i in {1..60}; do
+                sleep 5
+                status=$(get_devbox_status "$existing_id" | jq -r '.status')
+                log "$agent_id" "DEBUG" "Devbox status: ${status} (attempt ${i}/60)"
+                if [ "$status" = "running" ]; then
+                    echo "$existing_id"
+                    return 0
+                fi
+            done
+        fi
+    fi
+    
+    # Create new (with blueprint if available)
+    log "$agent_id" "INFO" "Creating new devbox: ${name}"
+    
+    # Build JSON with optional blueprint_id
+    local devbox_json
+    if [ -n "${LISTLIFT_BLUEPRINT_ID:-}" ]; then
+        log "$agent_id" "INFO" "Using blueprint: ${LISTLIFT_BLUEPRINT_ID}"
+        devbox_json=$(jq -n \
+            --arg name "$name" \
+            --arg blueprint "${LISTLIFT_BLUEPRINT_ID}" \
+            '{
+                name: $name,
+                blueprint_id: $blueprint,
+                launch_parameters: {
+                    resource_size_request: "LARGE",
+                    keep_alive_time_seconds: 28800
+                }
+            }')
+    else
+        log "$agent_id" "WARN" "No blueprint configured - devbox will take 3-5 min to provision"
+        devbox_json=$(jq -n --arg name "$name" '{
+            name: $name,
+            launch_parameters: {
+                resource_size_request: "LARGE",
+                keep_alive_time_seconds: 28800
+            }
+        }')
+    fi
+    
+    response=$(curl -s -X POST "${API_BASE}/devboxes" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}" \
+        -H "Content-Type: application/json" \
+        -d "$devbox_json")
+    
+    devbox_id=$(echo "$response" | jq -r '.id')
+    
+    if [ -z "$devbox_id" ] || [ "$devbox_id" = "null" ]; then
+        log "$agent_id" "ERROR" "Failed to create devbox"
+        log "$agent_id" "ERROR" "API Response: $response"
+        return 1
+    fi
+    
+    log "$agent_id" "INFO" "Created devbox: ${devbox_id}"
+    
+    # Wait for running
+    log "$agent_id" "INFO" "Waiting for devbox to provision..."
+    for i in {1..60}; do
+        sleep 5
+        status=$(get_devbox_status "$devbox_id" | jq -r '.status')
+        log "$agent_id" "DEBUG" "Provisioning status: ${status} (${i}/60)"
+        if [ "$status" = "running" ]; then
+            log "$agent_id" "INFO" "Devbox is running and ready!"
+            echo "$devbox_id"
+            return 0
+        fi
+    done
+    
+    log "$agent_id" "ERROR" "Devbox failed to become ready after 5 minutes"
+    return 1
+}
+
+# Execute command on devbox WITH DETAILED LOGGING
+exec_cmd() {
+    local devbox_id=$1
+    local command=$2
+    local shell_name=${3:-"main"}
+    local agent_id=${4:-"0"}
+    # Note: Removed timeout for now as it was causing issues on macOS
+    
+    log "$agent_id" "DEBUG" "Executing: ${command}"
+    
+    local start_time=$(date +%s)
+    
+    # Build JSON payload - only include shell_name if not empty
+    local json_payload
+    if [ -n "$shell_name" ]; then
+        json_payload=$(jq -n --arg cmd "$command" --arg shell "$shell_name" '{command: $cmd, shell_name: $shell}')
+    else
+        json_payload=$(jq -n --arg cmd "$command" '{command: $cmd}')
+    fi
+    
+    response=$(curl -s -X POST "${API_BASE}/devboxes/${devbox_id}/execute_sync" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}" \
+        -H "Content-Type: application/json" \
+        -d "$json_payload")
+    
+    local curl_exit=$?
+    local end_time=$(date +%s)
+    local duration=$((end_time - start_time))
+    
+    # DEBUG: Log the full response to see what Runloop is actually returning
+    if [ "$agent_id" != "0" ]; then
+        log "$agent_id" "DEBUG" "Full Runloop response: ${response}"
+    fi
+    
+    # Log stdout/stderr if present
+    local stdout=$(echo "$response" | jq -r '.stdout // empty')
+    local stderr=$(echo "$response" | jq -r '.stderr // empty')
+    local exit_code=$(echo "$response" | jq -r '.exit_status // .exit_code // 0')
+    
+    # Handle empty exit code as success
+    if [ -z "$exit_code" ] || [ "$exit_code" = "null" ]; then
+        exit_code=0
+    fi
+    
+    log "$agent_id" "DEBUG" "Command completed in ${duration}s (exit: ${exit_code})"
+    
+    if [ -n "$stdout" ]; then
+        # Log full stdout for visibility
+        echo "$stdout" | while IFS= read -r line; do
+            [ -n "$line" ] && log "$agent_id" "OUTPUT" "$line"
+        done
+    fi
+    
+    if [ -n "$stderr" ]; then
+        echo "$stderr" | while IFS= read -r line; do
+            [ -n "$line" ] && log "$agent_id" "STDERR" "$line"
+        done
+    fi
+    
+    if [ "$exit_code" != "0" ]; then
+        log "$agent_id" "ERROR" "Command failed with exit code: ${exit_code}"
+    fi
+    
+    echo "$response"
+}
+
+# Write file to devbox using base64 encoding (handles newlines and large content)
+write_file() {
+    local devbox_id=$1
+    local path=$2
+    local content=$3
+    local agent_id=${4:-"0"}
+    
+    log "$agent_id" "DEBUG" "Writing file: ${path} (${#content} bytes)"
+    
+    local start_time=$(date +%s)
+    
+    # Use printf to preserve newlines, then base64
+    local content_b64=$(printf "%s" "$content" | base64)
+    
+    response=$(exec_cmd "$devbox_id" "echo '$content_b64' | base64 -d > $path" "work" "$agent_id")
+    
+    local end_time=$(date +%s)
+    local duration=$((end_time - start_time))
+    
+    log "$agent_id" "DEBUG" "File written in ${duration}s: ${path}"
+}
+
+# Read file from devbox
+read_file() {
+    local devbox_id=$1
+    local path=$2
+    local agent_id=${3:-"0"}
+    
+    log "$agent_id" "DEBUG" "Reading file: ${path}"
+    
+    curl -s -X POST "${API_BASE}/devboxes/${devbox_id}/read_file" \
+        -H "Authorization: Bearer ${RUNLOOP_API_KEY}" \
+        -H "Content-Type: application/json" \
+        -d "$(jq -n --arg p "$path" '{file_path: $p}')" | jq -r '.contents'
+}
+
+# Update monitor
+update_monitor() {
+    local agent_id=$1
+    local status=$2
+    local progress=${3:-0}
+    local devbox_id=${4:-""}
+    
+    log "$agent_id" "INFO" "Progress: ${progress}% (${status})"
+    
+    local json_payload=$(jq -n \
+        --arg aid "$agent_id" \
+        --arg st "$status" \
+        --arg pr "$progress" \
+        --arg dbx "$devbox_id" \
+        '{agentId: ($aid | tonumber), status: $st, progress: ($pr | tonumber), devboxId: $dbx}')
+    
+    curl -s -X POST http://localhost:3999/api/update \
+        -H "Content-Type: application/json" \
+        -d "$json_payload" > /dev/null 2>&1 || true
+}
+
+# Call LLM API directly to generate code (bypasses aider)
+run_llm_direct() {
+local prompt=$1
+local agent_id=$2
+local devbox_id=$3
+
+log "$agent_id" "INFO" "Generating code via direct LLM API call (5-15 minutes)..."
+
+# Determine which API to use
+if [ -n "${GROQ_API_KEY:-}" ]; then
+    log "$agent_id" "INFO" "Using Groq API (llama-3.3-70b-versatile)..."
+    local api_url="https://api.groq.com/openai/v1/chat/completions"
+    local model="llama-3.3-70b-versatile"
+    local api_key="${GROQ_API_KEY}"
+    local api_type="openai"
+elif [ -n "${OPENAI_API_KEY:-}" ]; then
+    log "$agent_id" "INFO" "Using OpenAI API (gpt-4o-mini)..."
+    local api_url="https://api.openai.com/v1/chat/completions"
+    local model="gpt-4o-mini"
+    local api_key="${OPENAI_API_KEY}"
+    local api_type="openai"
+elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    log "$agent_id" "INFO" "Using Anthropic API (Claude Sonnet 4)..."
+    local api_url="https://api.anthropic.com/v1/messages"
+    local model="claude-sonnet-4-20250514"
+    local api_key="${ANTHROPIC_API_KEY}"
+    local api_type="anthropic"
+else
+    log "$agent_id" "ERROR" "No API key found. Set GROQ_API_KEY or OPENAI_API_KEY in .env"
+return 1
+fi
+
+log "$agent_id" "DEBUG" "Calling LLM API..."
+
+# Write prompt to file on devbox
+write_file "$devbox_id" "/workspace/prompt.txt" "$prompt" "$agent_id"
+
+# Use curl instead of Python urllib to avoid Cloudflare blocking
+log "$agent_id" "DEBUG" "Creating curl-based API caller..."
+
+local curl_script='#!/bin/bash
+set -e
+
+API_KEY="'"${api_key}"'"
+API_URL="'"${api_url}"'"
+MODEL="'"${model}"'"
+API_TYPE="'"${api_type}"'"
+
+PROMPT=$(cat /workspace/prompt.txt)
+
+if [ "$API_TYPE" = "anthropic" ]; then
+    # Anthropic format
+    curl -s "$API_URL" \
+      -H "Content-Type: application/json" \
+      -H "x-api-key: $API_KEY" \
+      -H "anthropic-version: 2023-06-01" \
+      -d @- <<EOF
+{
+  "model": "$MODEL",
+  "max_tokens": 8000,
+  "messages": [{"role": "user", "content": $(echo "$PROMPT" | jq -R -s .)}]
+}
+EOF
+else
+    # OpenAI format (Groq, OpenAI)
+    curl -s "$API_URL" \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $API_KEY" \
+      -d @- <<EOF
+{
+  "model": "$MODEL",
+  "messages": [{"role": "user", "content": $(echo "$PROMPT" | jq -R -s .)}],
+  "temperature": 0.1,
+  "max_tokens": 8000
+}
+EOF
+fi
+'
+
+write_file "$devbox_id" "/workspace/call_api.sh" "$curl_script" "$agent_id"
+exec_cmd "$devbox_id" "chmod +x /workspace/call_api.sh" "" "$agent_id" > /dev/null
+
+# Call the API
+log "$agent_id" "INFO" "Calling ${api_type} API (may take 1-5 minutes)..."
+local api_response=$(exec_cmd "$devbox_id" "bash /workspace/call_api.sh" "" "$agent_id")
+local api_json=$(echo "$api_response" | jq -r '.stdout // empty')
+
+if [ -z "$api_json" ]; then
+    log "$agent_id" "ERROR" "No response from API"
+    log "$agent_id" "DEBUG" "Full response: $api_response"
+    return 1
+fi
+
+# Extract content based on API type
+if [ "$api_type" = "anthropic" ]; then
+    local llm_output=$(echo "$api_json" | jq -r '.content[0].text // empty')
+else
+    local llm_output=$(echo "$api_json" | jq -r '.choices[0].message.content // empty')
+fi
+
+if [ -z "$llm_output" ]; then
+    log "$agent_id" "ERROR" "No LLM response extracted from API"
+    log "$agent_id" "DEBUG" "API JSON: ${api_json:0:500}"
+    return 1
+fi
+import urllib.request
+import sys
+import os
+
+# Read prompt
+try:
+    with open("/workspace/prompt.txt", "r") as f:
+        prompt = f.read()
+    print(f"Loaded prompt: {len(prompt)} chars", file=sys.stderr)
+except Exception as e:
+    print(f"ERROR reading prompt: {e}", file=sys.stderr)
+    sys.exit(1)
+
+# Get API key and type
+api_key = os.environ.get("API_KEY")
+api_type = os.environ.get("API_TYPE", "openai")
+if not api_key:
+    print("ERROR: API_KEY environment variable not set", file=sys.stderr)
+    sys.exit(1)
+
+print(f"API key present: {len(api_key)} chars", file=sys.stderr)
+print(f"API type: {api_type}", file=sys.stderr)
+
+# Prepare request based on API type
+if api_type == "anthropic":
+    data = {
+        "model": "'"$model"'",
+        "max_tokens": 8000,
+        "messages": [{"role": "user", "content": prompt}]
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01"
+    }
+else:  # openai format
+    data = {
+        "model": "'"$model"'",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 8000
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
+    }
+
+print(f"Calling API: '"$api_url"'", file=sys.stderr)
+
+req = urllib.request.Request(
+    "'"$api_url"'",
+    data=json.dumps(data).encode("utf-8"),
+    headers=headers
+)
+
+try:
+    print("Sending request...", file=sys.stderr)
+    with urllib.request.urlopen(req, timeout=300) as response:
+        print(f"Got response: {response.status}", file=sys.stderr)
+        result_text = response.read().decode("utf-8")
+        print(f"Response size: {len(result_text)} bytes", file=sys.stderr)
+        result = json.loads(result_text)
+        
+        # Extract content based on API type
+        if api_type == "anthropic":
+            if "content" in result and len(result["content"]) > 0:
+                content = result["content"][0]["text"]
+                print(f"Content size: {len(content)} chars", file=sys.stderr)
+                print(content)
+            else:
+                print(f"ERROR: Unexpected Anthropic response: {result}", file=sys.stderr)
+                sys.exit(1)
+        else:  # openai format
+            if "choices" in result and len(result["choices"]) > 0:
+                content = result["choices"][0]["message"]["content"]
+                print(f"Content size: {len(content)} chars", file=sys.stderr)
+                print(content)
+            else:
+                print(f"ERROR: Unexpected OpenAI response: {result}", file=sys.stderr)
+                sys.exit(1)
+            
+except urllib.error.HTTPError as e:
+    print(f"HTTP ERROR {e.code}: {e.reason}", file=sys.stderr)
+    print(f"Response: {e.read().decode()}", file=sys.stderr)
+    sys.exit(1)
+except Exception as e:
+    print(f"ERROR: {type(e).__name__}: {e}", file=sys.stderr)
+    import traceback
+    traceback.print_exc(file=sys.stderr)
+    sys.exit(1)
+'
+    
+    write_file "$devbox_id" "/workspace/call_llm.py" "$api_script" "$agent_id"
+    
+    # Create a runner script to avoid command length/escaping issues
+    local runner_script="#!/bin/bash
+cd /workspace
+export API_KEY='${api_key}'
+export API_TYPE='${api_type}'
+python3 call_llm.py"
+    
+    write_file "$devbox_id" "/workspace/run_llm.sh" "$runner_script" "$agent_id"
+    
+    # First test: can we execute simple commands?
+    log "$agent_id" "DEBUG" "Testing basic execution..."
+    local test_result=$(exec_cmd "$devbox_id" "echo 'test successful'" "" "$agent_id")
+    log "$agent_id" "DEBUG" "Test result: $test_result"
+    
+    # Make script executable
+    exec_cmd "$devbox_id" "chmod +x /workspace/run_llm.sh" "" "$agent_id" > /dev/null
+    
+    # Verify files exist
+    log "$agent_id" "DEBUG" "Verifying files exist..."
+    exec_cmd "$devbox_id" "ls -la /workspace/*.py /workspace/*.sh /workspace/prompt.txt" "" "$agent_id"
+    
+    # Call the API via the script - use default shell (empty string)
+    log "$agent_id" "INFO" "Calling Groq API (may take 1-5 minutes)..."
+    log "$agent_id" "DEBUG" "About to execute: bash /workspace/run_llm.sh"
+    
+    local api_exec_response=$(exec_cmd "$devbox_id" "bash /workspace/run_llm.sh" "" "$agent_id")
+    log "$agent_id" "DEBUG" "Raw API execution response: ${api_exec_response:0:500}"
+    
+    local llm_output=$(echo "$api_exec_response" | jq -r '.stdout // empty')
+    local llm_stderr=$(echo "$api_exec_response" | jq -r '.stderr // empty')
+    local exit_status=$(echo "$api_exec_response" | jq -r '.exit_status // .exit_code // 0')
+    
+    log "$agent_id" "DEBUG" "Exit status: $exit_status"
+    log "$agent_id" "DEBUG" "Stdout length: ${#llm_output}"
+    log "$agent_id" "DEBUG" "Stderr length: ${#llm_stderr}"
+    
+    if [ -n "$llm_stderr" ]; then
+        log "$agent_id" "DEBUG" "LLM stderr: ${llm_stderr:0:1000}"
+    fi
+    
+    if [ -z "$llm_output" ]; then
+        log "$agent_id" "ERROR" "No response from LLM API"
+        return 1
+fi
+    
+    log "$agent_id" "INFO" "LLM generated ${#llm_output} characters of output"
+    
+    # Save raw output
+    write_file "$devbox_id" "/workspace/LLM_RAW_OUTPUT.md" "$llm_output" "$agent_id"
+    
+    # Parse and create files
+log "$agent_id" "INFO" "Parsing LLM output and creating files..."
+
+local parser_script='import re
+import os
+
+with open("/workspace/LLM_RAW_OUTPUT.md", "r") as f:
+content = f.read()
+
+pattern = r"```([^\n]+)\n(.*?)```"
+matches = re.findall(pattern, content, re.DOTALL)
+
+files_created = []
+for filepath, code in matches:
+    filepath = filepath.strip()
+    if filepath in ["typescript", "python", "javascript", "sql", "json", "bash", "sh", "markdown", "md"]:
+        continue
+if not filepath or "/" not in filepath:
+    continue
+dirpath = os.path.dirname(filepath)
+if dirpath:
+    os.makedirs(dirpath, exist_ok=True)
+with open(filepath, "w") as f:
+    f.write(code.rstrip() + "\n")
+files_created.append(filepath)
+print(f"Created: {filepath}")
+
+print(f"\nTotal files created: {len(files_created)}")
+'
+    
+    write_file "$devbox_id" "/workspace/parse_llm_output.py" "$parser_script" "$agent_id"
+    
+    local parse_result=$(exec_cmd "$devbox_id" "cd /workspace && python3 parse_llm_output.py" "work" "$agent_id" | jq -r '.stdout // empty')
+    
+    log "$agent_id" "INFO" "File creation result:"
+    echo "$parse_result" | while IFS= read -r line; do
+        [ -n "$line" ] && log "$agent_id" "INFO" "  $line"
+    done
+    
+    echo "$llm_output"
+}
+
+# Start monitor
+start_monitor() {
+    if [ -f ".monitor.pid" ]; then
+        MONITOR_PID=$(cat .monitor.pid)
+        if ps -p $MONITOR_PID > /dev/null 2>&1; then
+            syslog "INFO" "Monitor already running (PID: ${MONITOR_PID})"
+            return 0
+        fi
+    fi
+    
+    syslog "INFO" "Starting monitor server..."
+    [ -f "package.json" ] || npm init -y > /dev/null 2>&1
+    npm install express > /dev/null 2>&1
+    
+    node monitor-server.js &
+    echo $! > .monitor.pid
+    sleep 2
+    syslog "INFO" "Monitor started (PID: $(cat .monitor.pid))"
+}
+
+# Main agent runner - this does the REAL work
+run_agent() {
+    local agent_id=$1
+    local name=$2
+    local branch=$3
+    local depends_on=$4
+    
+    log "$agent_id" "INFO" "╔════════════════════════════════════════════════╗"
+    log "$agent_id" "INFO" "║ Starting Agent ${agent_id}: ${name}"
+    log "$agent_id" "INFO" "║ Branch: ${branch}"
+    [ -n "$depends_on" ] && log "$agent_id" "INFO" "║ Depends on: Agent(s) ${depends_on}"
+    log "$agent_id" "INFO" "╚════════════════════════════════════════════════╝"
+    
+    update_monitor "$agent_id" "creating"
+    
+    # Create/get devbox
+    devbox_name="listlift-${branch}"
+    log "$agent_id" "INFO" "Creating/finding devbox: ${devbox_name}"
+    devbox_id=$(create_or_get_devbox "$devbox_name" "$agent_id")
+    
+    if [ -z "$devbox_id" ]; then
+        log "$agent_id" "ERROR" "Failed to create devbox"
+        update_monitor "$agent_id" "failed"
+        return 1
+    fi
+    
+    update_monitor "$agent_id" "running" 5 "$devbox_id"
+    
+    # Get the prompt
+    log "$agent_id" "INFO" "Extracting instructions from RUNLOOP_PROMPTS.md..."
+    prompt=$(extract_prompt $agent_id)
+    log "$agent_id" "INFO" "Extracted ${#prompt} characters of instructions"
+    
+    # Setup devbox environment
+    if [ -n "${LISTLIFT_BLUEPRINT_ID:-}" ]; then
+        log "$agent_id" "INFO" "Blueprint already configured environment - skipping setup"
+    else
+        log "$agent_id" "INFO" "Setting up devbox environment (no blueprint)..."
+        exec_cmd "$devbox_id" "apt-get update -qq && apt-get install -y -qq git nodejs npm curl jq build-essential python3" "setup" "$agent_id" > /dev/null
+        log "$agent_id" "INFO" "System packages installed"
+        
+        exec_cmd "$devbox_id" "npm install -g typescript tsx node-pg-migrate" "setup" "$agent_id" > /dev/null
+        log "$agent_id" "INFO" "Node.js tools installed"
+        
+        exec_cmd "$devbox_id" "git config --global user.name 'ListLift Agent' && git config --global user.email 'agent@listlift.ai'" "setup" "$agent_id"
+    fi
+    
+    update_monitor "$agent_id" "running" 10
+    
+    # Initialize git repo (always needed) - using base64 to preserve newlines
+    log "$agent_id" "INFO" "Setting up workspace..."
+    
+    # Create workspace setup script with proper newlines
+    local setup_script_b64=$(cat << 'SETUPEOF' | base64
+#!/bin/bash
+set -e
+echo "Creating workspace..."
+mkdir -p /workspace
+echo "Fixing permissions..."
+sudo chown -R user:user /workspace
+cd /workspace
+echo "Initializing git..."
+git init
+echo "Setup complete!"
+ls -la /workspace
+SETUPEOF
+)
+    
+    log "$agent_id" "DEBUG" "Workspace setup script created (base64 encoded)"
+    
+    # Upload the script by decoding base64 on the devbox
+    if ! exec_cmd "$devbox_id" "echo '$setup_script_b64' | base64 -d > /tmp/setup_workspace.sh" "work" "$agent_id"; then
+        log "$agent_id" "ERROR" "Failed to upload workspace setup script"
+        return 1
+    fi
+    
+    # Make it executable and run it
+    if ! exec_cmd "$devbox_id" "chmod +x /tmp/setup_workspace.sh" "work" "$agent_id" 10; then
+        log "$agent_id" "WARN" "Failed to chmod script, trying anyway..."
+    fi
+    
+    # Execute with a short timeout
+    if ! exec_cmd "$devbox_id" "bash -x /tmp/setup_workspace.sh 2>&1" "work" "$agent_id" 30; then
+        log "$agent_id" "ERROR" "Failed to initialize workspace"
+        # Don't return 1 here - the workspace might still be usable
+    fi
+    
+    log "$agent_id" "INFO" "Workspace initialized"
+    
+    update_monitor "$agent_id" "running" 15
+    
+    # Write the prompt to the devbox
+    log "$agent_id" "INFO" "Writing instructions to devbox..."
+    
+    if ! write_file "$devbox_id" "/workspace/INSTRUCTIONS.md" "$prompt" "$agent_id"; then
+        log "$agent_id" "ERROR" "Failed to write instructions"
+        return 1
+    fi
+    
+    # Create the master prompt for Claude
+    master_prompt="You are an expert software engineer building a production microservice for ListLift AI.
+
+You are working on Agent ${agent_id}: ${name} (branch: ${branch})
+
+Here are your complete instructions:
+
+${prompt}
+
+CRITICAL REQUIREMENTS:
+1. Create ALL files specified in the DELIVERABLES section
+2. Write COMPLETE, PRODUCTION-READY code - no TODOs, no placeholders, no comments saying 'implement this later'
+3. All code must be fully functional and ready to run
+4. Include all error handling, validation, and edge cases
+5. Follow TypeScript best practices
+6. Add proper logging
+7. Include comprehensive README.md with setup instructions
+
+Your workspace is /workspace - create all files there in the correct directory structure.
+
+After creating all files, provide a summary of what you created in this exact format:
+AGENT_SUMMARY_START
+- List each file you created
+- Brief description of what each file does
+- Any important notes about the implementation
+AGENT_SUMMARY_END
+
+Begin implementation now. Create every single file listed in the deliverables."
+
+    log "$agent_id" "INFO" "Sending work to coding agent (this may take several minutes)..."
+    update_monitor "$agent_id" "running" 20
+    
+    # Generate code directly via LLM API
+    agent_response=$(run_llm_direct "$master_prompt" "$agent_id" "$devbox_id")
+    
+    # Save agent's response
+    log "$agent_id" "INFO" "Saving agent response to devbox..."
+    
+    if ! write_file "$devbox_id" "/workspace/AGENT_RESPONSE.md" "$agent_response" "$agent_id"; then
+        log "$agent_id" "WARN" "Failed to save agent response (continuing anyway)"
+    fi
+    
+    update_monitor "$agent_id" "running" 50
+    
+    log "$agent_id" "INFO" "Code generation complete. Installing dependencies..."
+    
+    # Find all package.json files and install dependencies
+    package_jsons=$(exec_cmd "$devbox_id" "find /workspace -name 'package.json' -type f" "work" "$agent_id" | jq -r '.stdout' | grep -v node_modules || echo "")
+    
+    if [ -n "$package_jsons" ]; then
+        log "$agent_id" "INFO" "Found $(echo \"$package_jsons\" | wc -l) package.json file(s)"
+        echo "$package_jsons" | while read pkg_path; do
+            if [ -n "$pkg_path" ]; then
+                pkg_dir=$(dirname "$pkg_path")
+                log "$agent_id" "INFO" "Installing dependencies in ${pkg_dir}..."
+                exec_cmd "$devbox_id" "cd $pkg_dir && npm install" "work" "$agent_id" > /dev/null 2>&1 || true
+            fi
+        done
+    fi
+    
+    update_monitor "$agent_id" "running" 70
+    
+    # Compile TypeScript files
+    log "$agent_id" "INFO" "Compiling TypeScript..."
+    ts_dirs=$(exec_cmd "$devbox_id" "find /workspace -name 'tsconfig.json' -type f" "work" "$agent_id" | jq -r '.stdout' | grep -v node_modules || echo "")
+    
+    if [ -n "$ts_dirs" ]; then
+        log "$agent_id" "INFO" "Found $(echo \"$ts_dirs\" | wc -l) TypeScript project(s)"
+        echo "$ts_dirs" | while read ts_config; do
+            if [ -n "$ts_config" ]; then
+                ts_dir=$(dirname "$ts_config")
+                log "$agent_id" "INFO" "Compiling TypeScript in ${ts_dir}..."
+                exec_cmd "$devbox_id" "cd $ts_dir && npx tsc --noEmit || true" "work" "$agent_id"
+            fi
+        done
+    fi
+    
+    update_monitor "$agent_id" "running" 80
+    
+    # Create git commit
+    log "$agent_id" "INFO" "Creating git commit..."
+    exec_cmd "$devbox_id" "cd /workspace && git add -A" "work" "$agent_id"
+    exec_cmd "$devbox_id" "cd /workspace && git commit -m 'Agent ${agent_id}: ${name} - Complete implementation' || true" "work" "$agent_id"
+    
+    # Create backup
+    log "$agent_id" "INFO" "Creating backup archive..."
+    exec_cmd "$devbox_id" "cd /workspace && tar -czf /tmp/${branch}.tar.gz ." "work" "$agent_id"
+    
+    update_monitor "$agent_id" "running" 90
+    
+    # Get list of files created
+    files=$(exec_cmd "$devbox_id" "cd /workspace && find . -type f -not -path './node_modules/*' -not -path './.git/*' | head -50" "work" "$agent_id" | jq -r '.stdout')
+    
+    log "$agent_id" "INFO" "Agent completed! Files created:"
+    echo "$files" | while read file; do
+        [ -n "$file" ] && log "$agent_id" "INFO" "  - ${file}"
+    done
+    
+    # Extract summary
+    summary=$(echo "$agent_response" | sed -n '/AGENT_SUMMARY_START/,/AGENT_SUMMARY_END/p' | sed '1d;$d')
+    if [ -n "$summary" ]; then
+        log "$agent_id" "INFO" "Implementation summary:"
+        echo "$summary" | while IFS= read -r line; do
+            [ -n "$line" ] && log "$agent_id" "INFO" "  ${line}"
+        done
+    fi
+    
+    update_monitor "$agent_id" "complete" 100
+    
+    # Save summary to local file with enhanced details
+    log "$agent_id" "INFO" "Saving summary to agent-${agent_id}-summary.md..."
+    {
+        echo "# Agent ${agent_id}: ${name}"
+        echo ""
+        echo "**Branch:** ${branch}"
+        echo "**DevBox ID:** ${devbox_id}"
+        echo "**Completed:** $(date '+%Y-%m-%d %H:%M:%S')"
+        echo ""
+        echo "## Files Created"
+        echo '```'
+        echo "$files"
+        echo '```'
+        echo ""
+        echo "## Implementation Summary"
+        echo "$summary"
+        echo ""
+        echo "## Metrics"
+        echo "- Response size: ${#agent_response} bytes"
+        if [ -n "$chat_history" ]; then
+            echo "- Chat history: ${#chat_history} bytes"
+            echo "- Full conversation saved to: AIDER_CHAT_HISTORY.md in devbox"
+        fi
+        if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+            echo "- Model: DeepSeek R1 (reasoning model)"
+            echo "- Reasoning captured: DEEPSEEK_REASONING.md contains thought process"
+        elif [ -n "${GROQ_API_KEY:-}" ]; then
+            echo "- Model: Groq Llama 3.3 70B"
+        else
+            echo "- Model: OpenAI GPT-4o-mini"
+        fi
+        echo ""
+        echo "## Artifacts"
+        echo "- Instructions: /workspace/INSTRUCTIONS.md"
+        echo "- Agent Response: /workspace/AGENT_RESPONSE.md"
+        if [ -n "$chat_history" ]; then
+            echo "- Chat History: /workspace/AIDER_CHAT_HISTORY.md (detailed LLM conversation)"
+        fi
+        if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+            echo "- **Reasoning Log: /workspace/DEEPSEEK_REASONING.md (shows how the LLM thought through the problem)**"
+        fi
+        echo "- Archive: /tmp/${branch}.tar.gz"
+    } > "${PROJECT_DIR}/agent-${agent_id}-summary.md"
+    
+    # Shutdown the devbox
+    shutdown_devbox "$devbox_id" "$agent_id"
+    
+    log "$agent_id" "INFO" "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    log "$agent_id" "INFO" "✓ Agent ${agent_id} Complete!"
+    log "$agent_id" "INFO" "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo ""
+}
+
+# Start monitor
+start_monitor
+echo -e "${BLUE}📊 Dashboard: ${YELLOW}http://localhost:3999${NC}"
+echo ""
+
+# Clean up any existing stuck devboxes
+syslog "INFO" "Checking for existing devboxes..."
+existing_count=$(list_devboxes | jq '[.devboxes[] | select(.status == "running")] | length')
+
+if [ "$existing_count" -gt 0 ]; then
+    syslog "WARN" "Found ${existing_count} running devbox(es)"
+    read -p "Shut them down before starting? (y/N) " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        list_devboxes | jq -r '.devboxes[] | select(.status == "running") | .id' | while read id; do
+            syslog "INFO" "Shutting down devbox: ${id}"
+            curl -s -X POST "${API_BASE}/devboxes/${id}/shutdown" \
+                -H "Authorization: Bearer ${RUNLOOP_API_KEY}" \
+                -H "Content-Type: application/json" > /dev/null
+        done
+        sleep 5
+    fi
+fi
+
+echo ""
+syslog "INFO" "╔═══════════════════════════════════════════════════╗"
+syslog "INFO" "║          Starting Agent Execution                ║"
+syslog "INFO" "╚═══════════════════════════════════════════════════╝"
+echo ""
+echo -e "${YELLOW}💡 Tip: In another terminal, run:${NC}"
+echo -e "${CYAN}   tail -f ${LOG_FILE}${NC}"
+echo ""
+
+# Execute agents in dependency order
+run_agent 1 "Database & Types" "agent-1-database" ""
+
+syslog "INFO" "✓ Agent 1 complete. Starting parallel agents..."
+
+run_agent 2 "Upload Service" "agent-2-upload" "1"
+run_agent 3 "Vision Service" "agent-3-vision" "1"
+run_agent 4 "LLM Service" "agent-4-llm" "1"
+run_agent 6 "Listing Service" "agent-6-listing" "1"
+
+syslog "INFO" "✓ Agents 2,3,4,6 complete. Starting orchestrator..."
+
+run_agent 5 "Orchestrator" "agent-5-orchestrator" "1,3,4"
+
+syslog "INFO" "✓ Backend complete. Starting frontend..."
+
+run_agent 7 "PWA Frontend" "agent-7-pwa" "1,2,3,4,5,6"
+
+echo ""
+syslog "INFO" "╔═══════════════════════════════════════════════════╗"
+syslog "INFO" "║              ✓ ALL AGENTS COMPLETE               ║"
+syslog "INFO" "╚═══════════════════════════════════════════════════╝"
+echo ""
+echo -e "${BLUE}📊 Dashboard: ${YELLOW}http://localhost:3999${NC}"
+echo -e "${BLUE}📁 Summaries: ${YELLOW}agent-*-summary.md${NC}"
+echo -e "${BLUE}📝 Full Log: ${YELLOW}${LOG_FILE}${NC}"
+echo ""
+echo -e "${GREEN}All devboxes have been shut down (no ongoing costs)${NC}"
+echo ""

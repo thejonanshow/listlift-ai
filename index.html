@@ -1,0 +1,254 @@
+<!-- File: site/index.html
+     Purpose: Finished landing page for ListLift (drop-in HTML).
+     Colors / assets are defined as CSS variables; replace placeholders with real assets.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ListLift — Earn From Day One</title>
+  <meta name="description" content="ListLift helps dreamers earn from day one. Snap, list, and sell — AI-assisted listings, cross-posting, and payout tools to turn thrift finds into real income in minutes." />
+  <meta name="theme-color" content="#FF5A2E" />
+  <link rel="icon" href="/assets/favicon.svg" />
+
+  <!-- Basic styling — replace fonts with your chosen webfonts -->
+  <style>
+    :root{
+      --lift-orange:#FF5A2E;
+      --slate-black:#1B1C1E;
+      --goldlight:#FFD973;
+      --bg:#FBFBFB;
+      --muted:#6B6E73;
+      --card:#FFFFFF;
+      --radius:14px;
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body{height:100%;}
+    body{
+      margin:0;
+      background:linear-gradient(180deg,#fff 0%,var(--bg) 100%);
+      color:var(--slate-black);
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+      line-height:1.45;
+    }
+    .container{max-width:1100px;margin:0 auto;padding:28px;}
+    header{display:flex;align-items:center;justify-content:space-between;padding:12px 0;}
+    .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--slate-black)}
+    .logo {width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,var(--lift-orange),var(--goldlight));display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:18px}
+    h1{font-size:44px;margin:8px 0 12px;line-height:1.05;}
+    .lead{font-size:18px;color:var(--muted);max-width:56ch}
+    .hero{display:flex;gap:32px;align-items:center;padding:32px 0;flex-wrap:wrap}
+    .hero-left{flex:1;min-width:280px}
+    .cta-group{display:flex;gap:12px;margin-top:20px;flex-wrap:wrap}
+    .btn{display:inline-flex;align-items:center;gap:10px;padding:12px 18px;border-radius:12px;border:0;font-weight:600;cursor:pointer;text-decoration:none}
+    .btn-primary{background:var(--lift-orange);color:white;box-shadow:0 6px 20px rgba(255,90,46,0.14)}
+    .btn-ghost{background:transparent;border:1px solid rgba(27,28,30,0.06);color:var(--slate-black)}
+    .screenshot{width:420px;max-width:100%;border-radius:16px;box-shadow:0 10px 30px rgba(11,12,13,0.06);background:#fff;padding:14px}
+    .features{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;margin:36px 0}
+    .card{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(11,12,13,0.04)}
+    .feature-title{font-weight:700;margin:6px 0}
+    .muted{color:var(--muted);font-size:14px}
+    .testimonials{display:flex;gap:16px;overflow:auto;padding-bottom:6px}
+    blockquote{margin:0;padding:12px;border-left:4px solid var(--goldlight);background:linear-gradient(180deg,rgba(255,217,115,0.06),transparent);border-radius:8px}
+    .grid-2{display:grid;grid-template-columns:1fr 360px;gap:28px;align-items:start}
+    @media (max-width:880px){.grid-2{grid-template-columns:1fr;}.hero{padding:0}}
+    footer{margin-top:40px;padding:28px 0;border-top:1px solid rgba(11,12,13,0.04);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;color:var(--muted)}
+    .pill{display:inline-flex;gap:8px;align-items:center;background:rgba(255,90,46,0.06);padding:8px 12px;border-radius:999px;font-weight:600;color:var(--lift-orange)}
+    .creed{background:linear-gradient(180deg,rgba(27,28,30,0.02),transparent);padding:16px;border-radius:10px}
+    .small{font-size:13px;color:var(--muted)}
+    .feature-icon{width:44px;height:44px;border-radius:10px;display:inline-grid;place-items:center;background:linear-gradient(135deg,var(--goldlight),var(--lift-orange));color:#111;font-weight:700}
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header>
+      <a class="brand" href="/">
+        <div class="logo">LL</div>
+        <div>
+          <div style="font-weight:800;">ListLift</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px">Earn from day one</div>
+        </div>
+      </a>
+      <nav style="display:flex;gap:12px;align-items:center">
+        <a href="#how" class="small">How it works</a>
+        <a href="#community" class="small">Community</a>
+        <a href="#download" class="small">Get the App</a>
+      </nav>
+    </header>
+
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero-left">
+        <div style="display:flex;gap:10px;align-items:center;">
+          <div class="pill">New • Instant Payouts</div>
+        </div>
+
+        <h1>Earn from day one.</h1>
+        <p class="lead">Snap a photo, list in minutes, and collect real money — often within the same day. ListLift is the AI teammate that turns thrift finds, garage goods, and spare things into instant income.</p>
+
+        <div class="cta-group" style="margin-bottom:6px">
+          <a class="btn btn-primary" href="#download" title="Download the app">
+            Get the App — Earn Today
+          </a>
+          <a class="btn btn-ghost" href="#how">How it works</a>
+        </div>
+
+        <div style="margin-top:10px" class="small">No experience required • Real results • Community-first</div>
+      </div>
+
+      <div style="flex:0 0 420px;">
+        <div class="screenshot" aria-hidden="true">
+          <!-- Placeholder for app screenshot -->
+          <img src="/assets/screenshot-placeholder.png" alt="App screenshot" style="width:100%;border-radius:10px;display:block" />
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="how">
+      <div style="display:flex;justify-content:space-between;align-items:end;gap:12px">
+        <h2 style="margin:0">How ListLift works</h2>
+        <div class="muted">From photo to payout — simple steps that make real income</div>
+      </div>
+
+      <div class="features" style="margin-top:18px;">
+        <div class="card">
+          <div style="display:flex;gap:12px;align-items:center">
+            <div class="feature-icon">1</div>
+            <div style="flex:1">
+              <div class="feature-title">Snap & Auto-Analyze</div>
+              <div class="muted">AI examines condition, category, and demand — then suggests a listing strategy.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;gap:12px;align-items:center">
+            <div class="feature-icon">2</div>
+            <div style="flex:1">
+              <div class="feature-title">Smart Pricing & Cross-Post</div>
+              <div class="muted">Optimized prices for each marketplace — post once, list everywhere.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;gap:12px;align-items:center">
+            <div class="feature-icon">3</div>
+            <div style="flex:1">
+              <div class="feature-title">Instant Payouts</div>
+              <div class="muted">Fast payment rails so your earnings are in hand quickly.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;gap:12px;align-items:center">
+            <div class="feature-icon">4</div>
+            <div style="flex:1">
+              <div class="feature-title">Community & Coaching</div>
+              <div class="muted">Givers and AI coaches help you list better and sell faster.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TWO-COLUMN: Testimonials + Creed -->
+    <section style="margin-top:18px">
+      <div class="grid-2">
+        <div>
+          <h3 style="margin-top:0">Real people. Fast results.</h3>
+          <div class="testimonials">
+            <div style="min-width:260px" class="card" role="article" aria-label="Testimonial">
+              <blockquote>
+                <p style="margin:0;font-weight:700">“Downloaded the app at 10am. Sold a pair of boots by 4pm. That’s gas and groceries.”</p>
+                <p class="small" style="margin-top:8px">— Ray, weekend reseller</p>
+              </blockquote>
+            </div>
+
+            <div style="min-width:260px" class="card" role="article" aria-label="Testimonial">
+              <blockquote>
+                <p style="margin:0;font-weight:700">“My first flip paid for my bus fare the same day. This is how you get started.”</p>
+                <p class="small" style="margin-top:8px">— Tina, first-time seller</p>
+              </blockquote>
+            </div>
+
+            <div style="min-width:260px" class="card" role="article" aria-label="Testimonial">
+              <blockquote>
+                <p style="margin:0;font-weight:700">“I taught my sister in 20 minutes. She earned cash while we grabbed coffee.”</p>
+                <p class="small" style="margin-top:8px">— Maya, student & ListLifter</p>
+              </blockquote>
+            </div>
+          </div>
+        </div>
+
+        <aside>
+          <div class="creed">
+            <h4 style="margin:6px 0 8px">The ListLift Creed</h4>
+            <p style="margin:0 0 8px">We are <strong>ListLifters</strong>. We don’t wait for permission. We move first, we learn fast, we lift others.</p>
+            <p style="margin:0 0 10px">Every listing, every sale, every earned dollar is a declaration:</p>
+            <p style="font-weight:800;font-size:18px;margin:0">We own our future.</p>
+          </div>
+
+          <div style="margin-top:12px" class="card">
+            <h5 style="margin:0 0 8px">Ready to start?</h5>
+            <p class="muted" style="margin:0 0 10px">Download the app, snap one item, and let ListLift show you how fast income can begin.</p>
+            <a class="btn btn-primary" href="#download" style="width:100%;display:inline-flex;justify-content:center">Get the App</a>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- COMMUNITY -->
+    <section id="community" style="margin-top:28px">
+      <h3>Join the Lift</h3>
+      <p class="muted">Our community is where dreamers become doers. Share thrift finds, celebrate flips, and learn from givers who give the playbook away.</p>
+
+      <div style="display:flex;gap:12px;margin-top:12px;flex-wrap:wrap">
+        <a class="btn btn-ghost" href="/discord-invite">Join Discord</a>
+        <a class="btn" style="background:var(--goldlight);border-radius:12px;" href="/community-guidelines">Community Guide</a>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD / CTA FOOTER -->
+    <section id="download" style="margin-top:28px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="min-width:260px">
+          <h3 style="margin:0">Start earning in under 30 minutes</h3>
+          <p class="muted" style="margin:6px 0 0">Snap. List. Sell. Get paid. No experience required.</p>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:center">
+          <!-- Replace with real App Store / Play badges -->
+          <a class="btn btn-primary" href="#" aria-label="Download on iOS">Download for iOS</a>
+          <a class="btn btn-ghost" href="#" aria-label="Download on Android">Download for Android</a>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>
+        <div style="font-weight:700">ListLift</div>
+        <div class="small">Earn from day one • Built for dreamers, builders & givers</div>
+      </div>
+
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <a class="small" href="/privacy">Privacy</a>
+        <a class="small" href="/terms">Terms</a>
+        <div class="small">© <span id="year"></span> ListLift</div>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    // small UX helpers
+    document.getElementById('year').textContent = new Date().getFullYear();
+  </script>
+</body>
+</html>

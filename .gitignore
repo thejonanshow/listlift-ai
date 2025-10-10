@@ -1,3 +1,43 @@
 node_modules
 .env
+.env.*
+!.env.example
 .DS_Store
+
+# Sensitive files and backups
+*.bak
+*.backup
+*.backup-*
+
+# Shell scripts with API keys
+call_api.sh
+test-*.sh
+**/call_api.sh
+
+# Agent output directories (may contain secrets)
+agent-*-output/
+
+# Google Cloud service account credentials
+*-*.json
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+
+# Logs
+*.log
+
+# API Usage Tracking
+api-usage.json
+
+# Development tracking
+TODO.md
+
+# Build artifacts
+.next/
+dist/
+build/
+
+# Documentation that may contain sensitive info
+*REFERENCE*.md
+*SETUP*.md

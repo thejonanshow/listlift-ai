@@ -1,0 +1,20 @@
+{
+  "name": "shared-types",
+  "version": "1.0.0",
+  "description": "Shared types for ListLift AI",
+  "main": "index.ts",
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "prebuild": "npm run clean"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@types/node": "^14.14.41"
+  },
+  "devDependencies": {
+    "typescript": "^4.2.3"
+  }
+}
