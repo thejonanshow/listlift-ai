@@ -8,6 +8,14 @@ import { db } from './database.js';
 import { uploadToCloudinary } from './services/storage.js';
 import { analyzeProduct } from './services/ai.js';
 import { usageRouter } from './routes/usage.js';
+import { 
+  validateBody, 
+  validateParams, 
+  updateProductSchema, 
+  productIdSchema, 
+  errorHandler,
+  AppError 
+} from './validation.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -119,19 +127,22 @@ app.get('/products/:id', async (req, res) => {
 });
 
 // Update product
-app.patch('/products/:id', async (req, res) => {
-  try {
-    const product = await db.updateProduct(req.params.id, req.body);
-    if (!product) {
-      return res.status(404).json({ error: 'Product not found' });
+app.patch('/products/:id', 
+  validateParams(z.object({ id: productIdSchema })),
+  validateBody(updateProductSchema),
+  async (req: any, res, next) => {
+    try {
+      const product = await db.updateProduct(req.validatedParams.id, req.validatedBody);
+      if (!product) {
+        throw new AppError(404, 'Product not found');
+      }
+      io.emit('product:updated', product);
+      res.json({ success: true, product });
+    } catch (error) {
+      next(error);
     }
-    io.emit('product:updated', product);
-    res.json({ success: true, product });
-  } catch (error: any) {
-    console.error('Update product error:', error);
-    res.status(500).json({ error: error.message });
   }
-});
+);
 
 // Delete product
 app.delete('/products/:id', async (req, res) => {
